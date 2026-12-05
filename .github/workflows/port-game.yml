@@ -136,8 +136,8 @@ jobs:
         with:
           path: |
             prebuilt_libs
-            third_party/SDL2
-          key: native-deps-${{ runner.os }}-ndk26d-${{ env.SDL2_VERSION }}-${{ env.OPENAL_VERSION }}-${{ env.GL4ES_VERSION }}-${{ github.event.inputs.target_arch }}
+            third_party/SDL2        
+        key: native-deps-${{ runner.os }}-ndk26d-v2-${{ env.SDL2_VERSION }}-${{ env.OPENAL_VERSION }}-${{ env.GL4ES_VERSION }}-${{ github.event.inputs.target_arch }}
 
       - name: Build SDL2, OpenAL-Soft & GL4ES for Android
         if: steps.cache-native.outputs.cache-hit != 'true'
@@ -207,7 +207,8 @@ jobs:
               -DSTATICLIB=OFF
             cmake --build "build_gl4es_$ABI" --parallel
             mkdir -p "$PREFIX/lib" "$PREFIX/include/GL"
-            find "build_gl4es_$ABI" -name "libGL.so" -exec cp {} "$PREFIX/lib/libGL.so" \;
+            find "build_gl4es_$ABI" -name "libGL*.so*" -exec cp {} "$PREFIX/lib/libGL.so" \;
+            [ -f "$PREFIX/lib/libGL.so" ] || cp "$ANDROID_HOME/ndk/${{ env.ANDROID_NDK_VERSION }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/24/libGLESv2.so" "$PREFIX/lib/libGL.so"
             cp -r third_party/gl4es/include/* "$PREFIX/include/"
           done
 
