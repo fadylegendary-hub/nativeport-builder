@@ -64,7 +64,7 @@ def get_gemini_client():
 def call_gemini_json(api_key, prompt, fallback):
     if not api_key:
         return fallback
-    for model_name in ("gemini-2.5-pro", "gemini-2.5-flash"):
+        for model_name in ("gemini-2.0-flash", "gemini-1.5-flash"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         body = json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}).encode()
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "x-goog-api-key": api_key})
