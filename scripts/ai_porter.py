@@ -76,16 +76,6 @@ def call_gemini_json(api_key, prompt, fallback):
         except Exception as exc:
             print(f"[AI] {model_name} failed: {exc}", flush=True)
     return fallback
-            raw = (response.text or "").strip()
-            if raw.startswith("```"):
-                raw = re.sub(r"^```(?:json)?\s*", "", raw)
-                raw = re.sub(r"\s*```$", "", raw)
-            return json.loads(raw)
-        except Exception as exc:
-            print(f"[AI] Model {model_name} failed: {exc}", flush=True)
-    return fallback
-
-
 def acquire_source(source_type: str, source_path_or_url: str) -> Path:
     if WORKDIR.exists():
         shutil.rmtree(WORKDIR)
