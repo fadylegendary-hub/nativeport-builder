@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -57,36 +58,24 @@ def run_cmd(cmd: list[str], cwd: Path | None = None, check: bool = True) -> subp
     return proc
 
 
-def get_gemini_client() -> Any | None:
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key or genai is None:
-        print("[WARN] GEMINI_API_KEY not set or google-genai unavailable; using rule-based porter fallback.", flush=True)
-        return None
-    return genai.Client(api_key=api_key)
+def get_gemini_client():
+    return os.environ.get("GEMINI_API_KEY", "").strip() or None
 
-
-def call_gemini_json(client: Any, prompt: str, fallback: dict[str, Any]) -> dict[str, Any]:
-    if client is None:
+def call_gemini_json(api_key, prompt, fallback):
+    if not api_key:
         return fallback
     for model_name in ("gemini-2.5-pro", "gemini-2.5-flash"):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        body = json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}).encode()
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "x-goog-api-key": api_key})
         try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.2,
-                ),
-            )
-            raw = (response.text or "").strip()
-            if raw.startswith("```"):
-                raw = re.sub(r"^```(?:json)?\s*", "", raw)
-                raw = re.sub(r"\s*```$", "", raw)
-            return json.loads(raw)
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                raw = json.loads(resp.read().decode())["candidates"][0]["content"]["parts"][0]["text"].strip()
+                raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
+                return json.loads(raw)
         except Exception as exc:
-            print(f"[AI] Model {model_name} failed: {exc}", flush=True)
+            print(f"[AI] {model_name} failed: {exc}", flush=True)
     return fallback
-
 
 def acquire_source(source_type: str, source_path_or_url: str) -> Path:
     if WORKDIR.exists():
