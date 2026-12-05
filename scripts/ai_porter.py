@@ -190,7 +190,7 @@ project(nativeport_game C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_C_STANDARD 11)
-set(PREBUILT_ABI_DIR "${{CMAKE_CURRENT_LIST_DIR}}/../../../../../prebuilt_libs/${{ANDROID_ABI}}")
+set(PREBUILT_ABI_DIR "${{CMAKE_CURRENT_LIST_DIR}}/../../../../../../prebuilt_libs/${{ANDROID_ABI}}")
 
 add_library(SDL2 SHARED IMPORTED)
 set_target_properties(SDL2 PROPERTIES
