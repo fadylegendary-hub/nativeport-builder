@@ -1,0 +1,72 @@
+name: NativePort AI Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_type:
+        description: 'Source type (url or zip)'
+        required: true
+        default: 'url'
+      source_path_or_url:
+        description: 'GitHub URL or path to uploaded zip'
+        required: true
+      game_name:
+        description: 'Game Display Name'
+        required: true
+      package_name:
+        description: 'Android Package ID'
+        required: true
+      graphics_backend:
+        description: 'Graphics backend'
+        default: 'Auto-Detect'
+      touch_preset:
+        description: 'Touch controls preset'
+        default: 'FPS Shooter'
+      enable_gyro:
+        description: 'Enable Gyroscope'
+        default: 'true'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Builder Repo
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 & Android SDK/NDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Build Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake python3-pip unzip zip
+
+      - name: Setup Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+
+      - name: Run AI Porter & Build APK
+        env:
+          NDK_PATH: ${{ steps.ndk.outputs.ndk-path }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 scripts/ai_porter.py \
+            --source-type "${{ github.event.inputs.source_type }}" \
+            --source "${{ github.event.inputs.source_path_or_url }}" \
+            --name "${{ github.event.inputs.game_name }}" \
+            --package "${{ github.event.inputs.package_name }}" \
+            --graphics "${{ github.event.inputs.graphics_backend }}" \
+            --touch "${{ github.event.inputs.touch_preset }}" \
+            --gyro "${{ github.event.inputs.enable_gyro }}"
+
+      - name: Upload Signed APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.inputs.package_name }}-apk
+          path: output/*.apk
