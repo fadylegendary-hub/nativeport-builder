@@ -137,7 +137,7 @@ jobs:
           path: |
             prebuilt_libs
             third_party/SDL2        
-        key: native-deps-${{ runner.os }}-ndk26d-v2-${{ env.SDL2_VERSION }}-${{ env.OPENAL_VERSION }}-${{ env.GL4ES_VERSION }}-${{ github.event.inputs.target_arch }}
+         key: native-deps-${{ runner.os }}-ndk26d-v2-${{ env.SDL2_VERSION }}-${{ env.OPENAL_VERSION }}-${{ env.GL4ES_VERSION }}-${{ github.event.inputs.target_arch }}
 
       - name: Build SDL2, OpenAL-Soft & GL4ES for Android
         if: steps.cache-native.outputs.cache-hit != 'true'
