@@ -1,89 +1,272 @@
-name: NativePort AI Builder
+name: NativePort AI Cloud Builder
 
 on:
   workflow_dispatch:
     inputs:
       source_type:
-        description: 'Source type (url or zip)'
+        description: "Source input type (zip or github)"
         required: true
-        default: 'url'
+        default: "github"
+        type: choice
+        options:
+          - zip
+          - github
       source_path_or_url:
-        description: 'GitHub URL or path to uploaded zip'
+        description: "Path in repo (uploads/game.zip) or public GitHub repo URL"
         required: true
+        type: string
       game_name:
-        description: 'Game Display Name'
+        description: "Game Display Name"
         required: true
+        default: "NativePort Game"
+        type: string
       package_name:
-        description: 'Android Package ID'
+        description: "Android Package Name (e.g. com.nativeport.game)"
         required: true
+        default: "com.nativeport.game"
+        type: string
+      target_arch:
+        description: "Target CPU ABI"
+        required: true
+        default: "arm64-v8a"
+        type: choice
+        options:
+          - arm64-v8a
+          - universal
       graphics_backend:
-        description: 'Graphics backend'
-        default: 'Auto-Detect'
+        description: "Graphics Translation Backend"
+        required: true
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - gl4es
+          - vulkan
+      audio_backend:
+        description: "Audio & Window Backend"
+        required: false
+        default: "sdl2_openal"
+        type: string
+      touch_enabled:
+        description: "Enable Virtual Touch Controls Overlay"
+        required: true
+        default: "true"
+        type: string
       touch_preset:
-        description: 'Touch controls preset'
-        default: 'FPS Shooter'
+        description: "Virtual Touch Preset (fps, action, platformer, strategy)"
+        required: true
+        default: "action"
+        type: string
       enable_gyro:
-        description: 'Enable Gyroscope'
-        default: 'true'
+        description: "Enable Gyroscope Aiming"
+        required: true
+        default: "false"
+        type: string
+      icon_path:
+        description: "Optional repo path to uploaded PNG app icon (uploads/icons/...)"
+        required: false
+        default: ""
+        type: string
+
+env:
+  ANDROID_COMPILE_SDK: "34"
+  ANDROID_BUILD_TOOLS: "34.0.0"
+  ANDROID_NDK_VERSION: "26.3.11579264"
+  SDL2_VERSION: "release-2.30.7"
+  OPENAL_VERSION: "1.23.1"
+  GL4ES_VERSION: "v1.1.6"
 
 jobs:
-  build-apk:
-    runs-on: ubuntu-latest
+  port_and_build:
+    name: Port PC Game to Android ARM64 APK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
     steps:
-      - name: Checkout Builder Repo
+      - name: Checkout Builder Repository
         uses: actions/checkout@v4
 
-      - name: Setup JDK 17
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: temurin
+          java-version: "17"
 
-      - name: Setup Android SDK
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r scripts/requirements.txt
+
+      - name: Set up Android SDK, NDK r26d, CMake & Ninja
         uses: android-actions/setup-android@v3
 
-      - name: Install Android Build Tools & NDK
+      - name: Install Android SDK Components & Gradle
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
-          sudo apt-get update
-          sudo apt-get install -y ninja-build cmake python3-pip unzip zip
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-${{ env.ANDROID_COMPILE_SDK }}" \
+            "build-tools;${{ env.ANDROID_BUILD_TOOLS }}" \
+            "ndk;${{ env.ANDROID_NDK_VERSION }}" \
+            "cmake;3.22.1"
+          sudo apt-get update && sudo apt-get install -y ninja-build pkg-config imagemagick
+          wget -q https://services.gradle.org/distributions/gradle-8.5-bin.zip -O /tmp/gradle.zip
+          sudo unzip -q -o /tmp/gradle.zip -d /opt/
+          echo "/opt/gradle-8.5/bin" >> $GITHUB_PATH
 
-      - name: Prebuild SDL2 & OpenAL for ARM64
+      - name: Determine Target ABIs
+        id: abis
         run: |
-          NDK_DIR=$ANDROID_HOME/ndk/26.3.11579264
-          TOOLCHAIN=$NDK_DIR/build/cmake/android.toolchain.cmake
-          PREFIX=$PWD/android-deps
+          if [ "${{ github.event.inputs.target_arch }}" = "universal" ]; then
+            echo "LIST=arm64-v8a armeabi-v7a" >> $GITHUB_OUTPUT
+          else
+            echo "LIST=arm64-v8a" >> $GITHUB_OUTPUT
+          fi
 
-          git clone --depth 1 --branch release-2.30.9 https://github.com/libsdl-org/SDL.git sdl2-src
-          cmake -S sdl2-src -B sdl2-build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX=$PREFIX -DCMAKE_BUILD_TYPE=Release
-          cmake --build sdl2-build --target install -j$(nproc)
+      - name: Cache Prebuilt Native Libraries (SDL2, OpenAL-Soft, GL4ES)
+        id: cache-native
+        uses: actions/cache@v4
+        with:
+          path: |
+            prebuilt_libs
+            third_party/SDL2
+          key: native-deps-${{ runner.os }}-ndk26d-${{ env.SDL2_VERSION }}-${{ env.OPENAL_VERSION }}-${{ env.GL4ES_VERSION }}-${{ github.event.inputs.target_arch }}
 
-          git clone --depth 1 --branch 1.24.2 https://github.com/kcat/openal-soft.git openal-src
-          cmake -S openal-src -B openal-build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF \
-            -DCMAKE_INSTALL_PREFIX=$PREFIX -DCMAKE_BUILD_TYPE=Release
-          cmake --build openal-build --target install -j$(nproc)
+      - name: Build SDL2, OpenAL-Soft & GL4ES for Android
+        if: steps.cache-native.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          NDK_HOME="$ANDROID_HOME/ndk/${{ env.ANDROID_NDK_VERSION }}"
+          TOOLCHAIN="$NDK_HOME/build/cmake/android.toolchain.cmake"
+          mkdir -p third_party prebuilt_libs
 
-      - name: Run AI Porter & Build APK
+          if [ ! -d third_party/SDL2 ]; then
+            git clone --depth 1 --branch "${{ env.SDL2_VERSION }}" https://github.com/libsdl-org/SDL.git third_party/SDL2
+          fi
+          if [ ! -d third_party/openal-soft ]; then
+            git clone --depth 1 --branch "${{ env.OPENAL_VERSION }}" https://github.com/kcat/openal-soft.git third_party/openal-soft
+          fi
+          if [ ! -d third_party/gl4es ]; then
+            git clone --depth 1 --branch "${{ env.GL4ES_VERSION }}" https://github.com/ptitSeb/gl4es.git third_party/gl4es
+          fi
+
+          for ABI in ${{ steps.abis.outputs.LIST }}; do
+            echo "=== Building prebuilt native deps for $ABI ==="
+            PREFIX="$PWD/prebuilt_libs/$ABI"
+            mkdir -p "$PREFIX"
+
+            cmake -S third_party/SDL2 -B "build_sdl2_$ABI" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM=android-24 \
+              -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+              -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+              -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+              -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+              -DSDL_SHARED=ON \
+              -DSDL_STATIC=OFF \
+              -DSDL_TEST=OFF
+            cmake --build "build_sdl2_$ABI" --parallel
+            cmake --install "build_sdl2_$ABI"
+
+            cmake -S third_party/openal-soft -B "build_openal_$ABI" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM=android-24 \
+              -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+              -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+              -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+              -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+              -DLIBTYPE=SHARED \
+              -DALSOFT_UTILS=OFF \
+              -DALSOFT_EXAMPLES=OFF \
+              -DALSOFT_TESTS=OFF
+            cmake --build "build_openal_$ABI" --parallel
+            cmake --install "build_openal_$ABI"
+
+            cmake -S third_party/gl4es -B "build_gl4es_$ABI" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM=android-24 \
+              -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+              -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+              -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+              -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+              -DNOX11=ON \
+              -DNOEGL=ON \
+              -DSTATICLIB=OFF
+            cmake --build "build_gl4es_$ABI" --parallel
+            mkdir -p "$PREFIX/lib" "$PREFIX/include/GL"
+            find "build_gl4es_$ABI" -name "libGL.so" -exec cp {} "$PREFIX/lib/libGL.so" \;
+            cp -r third_party/gl4es/include/* "$PREFIX/include/"
+          done
+
+      - name: Stage 1-4 Autonomous AI Porting & Self-Healing Build
         env:
-          NDK_PATH: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INPUT_SOURCE_TYPE: ${{ github.event.inputs.source_type }}
+          INPUT_SOURCE_PATH_OR_URL: ${{ github.event.inputs.source_path_or_url }}
+          INPUT_GAME_NAME: ${{ github.event.inputs.game_name }}
+          INPUT_PACKAGE_NAME: ${{ github.event.inputs.package_name }}
+          INPUT_TARGET_ARCH: ${{ github.event.inputs.target_arch }}
+          INPUT_GRAPHICS_BACKEND: ${{ github.event.inputs.graphics_backend }}
+          INPUT_AUDIO_BACKEND: ${{ github.event.inputs.audio_backend }}
+          INPUT_TOUCH_ENABLED: ${{ github.event.inputs.touch_enabled }}
+          INPUT_TOUCH_PRESET: ${{ github.event.inputs.touch_preset }}
+          INPUT_ENABLE_GYRO: ${{ github.event.inputs.enable_gyro }}
+          INPUT_ICON_PATH: ${{ github.event.inputs.icon_path }}
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/${{ env.ANDROID_NDK_VERSION }}
         run: |
-          python3 scripts/ai_porter.py \
-            --source-type "${{ github.event.inputs.source_type }}" \
-            --source "${{ github.event.inputs.source_path_or_url }}" \
-            --name "${{ github.event.inputs.game_name }}" \
-            --package "${{ github.event.inputs.package_name }}" \
-            --graphics "${{ github.event.inputs.graphics_backend }}" \
-            --touch "${{ github.event.inputs.touch_preset }}" \
-            --gyro "${{ github.event.inputs.enable_gyro }}"
+          python3 scripts/ai_porter.py
 
-      - name: Upload Signed APK
-        if: always()
+      - name: Stage 5 Align & Sign APK
+        run: |
+          set -e
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/${{ env.ANDROID_BUILD_TOOLS }}"
+          mkdir -p dist
+          UNSIGNED="dist/app-release-unsigned.apk"
+          ALIGNED="dist/app-release-aligned.apk"
+          SIGNED="dist/app-release-signed.apk"
+
+          if [ ! -f "$UNSIGNED" ]; then
+            echo "Error: Unsigned APK not found at $UNSIGNED"
+            exit 1
+          fi
+
+          if [ ! -f release-keystore.jks ]; then
+            keytool -genkeypair -v \
+              -keystore release-keystore.jks \
+              -alias nativeport \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass nativeport123 \
+              -keypass nativeport123 \
+              -dname "CN=NativePort AI, OU=CloudBuilder, O=NativePort, C=US"
+          fi
+
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$ALIGNED"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks release-keystore.jks \
+            --ks-key-alias nativeport \
+            --ks-pass pass:nativeport123 \
+            --key-pass pass:nativeport123 \
+            --out "$SIGNED" \
+            "$ALIGNED"
+          "$BUILD_TOOLS/apksigner" verify "$SIGNED"
+          ls -lh "$SIGNED"
+
+      - name: Upload Signed APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event.inputs.package_name }}-apk
-          path: output/*.apk
+          name: nativeport-apk
+          path: dist/app-release-signed.apk
+          retention-days: 14
