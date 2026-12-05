@@ -111,7 +111,6 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager \
-
             "platform-tools" \
             "platforms;android-${{ env.ANDROID_COMPILE_SDK }}" \
             "build-tools;${{ env.ANDROID_BUILD_TOOLS }}" \
